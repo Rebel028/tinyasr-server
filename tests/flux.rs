@@ -554,6 +554,20 @@ fn auth_params_and_limit() {
         .err(),
         Some(400)
     );
+    // keyterm: at most 64 values of at most 100 characters; empty values do not count
+    let kt = |n: usize| {
+        (0..n)
+            .map(|i| format!("&keyterm=Kubernetes+{i}"))
+            .collect::<String>()
+    };
+    let over = [
+        format!("{Q}{}", kt(65)),
+        format!("{Q}&keyterm={}", "a".repeat(101)),
+    ];
+    for q in &over {
+        assert_eq!(connect(srv.port, q, Some("secret")).err(), Some(400));
+    }
+    let keyterms = format!("{Q}{}&keyterm=&keyterm=+", kt(64));
 
     let mut first = connect(srv.port, Q, Some("secret")).unwrap();
     assert_eq!(connect(srv.port, Q, Some("secret")).err(), Some(503));
@@ -565,7 +579,7 @@ fn auth_params_and_limit() {
     let t = Instant::now();
     let mut second = loop {
         // the Bearer scheme is accepted too
-        match connect(srv.port, Q, Some("Bearer secret")) {
+        match connect(srv.port, &keyterms, Some("Bearer secret")) {
             Ok(ws) => break ws,
             Err(503) if t.elapsed() < Duration::from_secs(2) => {
                 std::thread::sleep(Duration::from_millis(20))
@@ -577,6 +591,11 @@ fn auth_params_and_limit() {
     let mut log = Log::default();
     log.close(&mut second);
     assert!(log.closed);
+    assert!(
+        log.msgs.iter().all(|(_, m)| m["type"] != "Error"),
+        "{:?}",
+        log.msgs
+    );
 }
 
 #[test]
