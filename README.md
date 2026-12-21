@@ -58,7 +58,8 @@ Authorization: Token <key>
 | `eot_threshold` | Default 0.7, range 0 to 1. |
 | `eot_timeout_ms` | Default 5000, range 100 to 60000. |
 | `eager_eot_threshold` | Optional, range 0.3 to 0.9, not greater than `eot_threshold` (both get a 400). Turns on `EagerEndOfTurn` and `TurnResumed`. Left out, the server sends neither. |
-| `model`, `keyterm`, `numerals`, anything else | Accepted and ignored. |
+| `keyterm` | Optional and repeatable. Each value is one term or a phrase of several words, URL-encoded. The server biases the recognizer toward these phrases. It skips empty values. More than 64 values, or a value with more than 100 characters, gets a 400. The bias applies only to the full-context re-decode, not to the first streaming text. The re-decode uses the bias only with a beam search, so `TINYASR_BEAM=1` turns it off. The library drops a phrase that the model encodes as fewer than 2 tokens (a common word), and a phrase of more than 12 tokens. |
+| `model`, `numerals`, anything else | Accepted and ignored. |
 
 Refusals are a plain HTTP status with a JSON body such as `{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials."}`:
 
@@ -135,7 +136,7 @@ Alternative design, not implemented: the library could finish the sentence at 0.
 - The end of turn comes about 0.8 s after the end of speech (measured on Russian TTS). That is the head at 0.24 s plus the library's sentence freeze at 0.48 s plus the decode. With `eot_threshold` under 0.5, the library still freezes the sentence only at p > 0.5. A turn that the head scores between the threshold and 0.5 therefore ends after 3 s of silence.
 - The timeout counts audio, not wall time. If a client stops sending audio, the timeout never fires.
 - The numeric fields are JSON numbers. The vendor's schema documents `audio_window_*` and `end_of_turn_confidence` as strings, but the reference client this server was checked against parses them as numbers.
-- `Configure`/`ConfigureSuccess`, `ForceEndTurn`, `Warning`, `keyterm`, `numerals`, and `redact` are not implemented. Unknown query keys and text messages are ignored, not refused.
+- `Configure`/`ConfigureSuccess`, `ForceEndTurn`, `Warning`, `numerals`, and `redact` are not implemented. Unknown query keys and text messages are ignored, not refused.
 - `languages` holds one code per turn, never several. Without `TINYASR_LID` it is the recognizer's pick among the session's languages. With `TINYASR_LID`, the `EndOfTurn` carries tinylid's top language from the first 3 s of the turn. That can be a language the model cannot transcribe, so a client that hinted `en` and gets `ru` knows the speaker is outside its hint. `StartOfTurn` and `Update` keep the recognizer's pick. Short turns (a word or two) give unreliable labels.
 - Only `linear16`, `mulaw` and `alaw` at 8, 16, 24 and 48 kHz are accepted. `linear32`, `opus`, `ogg-opus`, 44.1 kHz and containers get a 400: decoding opus and containers belongs in a gateway in front of the server, which keeps it free of codec dependencies. Input at 8 kHz is upsampled to 16 kHz, but the model was trained on 16 kHz audio, and its accuracy on phone-band audio has not been measured beyond the bundled clip (which the tests send band-limited to 8 kHz, as linear16 and as mu-law, with the same transcript).
 - `model` is ignored. The served model is `TINYASR_MODEL` (by default en, ru, uk).
@@ -148,7 +149,7 @@ Alternative design, not implemented: the library could finish the sentence at 0.
 |---|---|---|
 | `PORT` | `8000` | Listen port (all interfaces). |
 | `TINYASR_MODEL` | `/models/en-ru-uk.tzf` | Recognizer file. |
-| `TINYASR_VAD` | `/models/silero_vad.onnx` | Silero VAD v5. |
+| `TINYASR_VAD` | `/models/silero_vad.onnx` | Silero VAD v6 (v5 also loads). |
 | `TINYASR_LANGS` | `ru` | Languages used when the client sends no `language_hint`. |
 | `TINYASR_BEAM` | `4` | Beam of the re-decode. `1` is greedy, which is cheaper and can lose punctuation. |
 | `TINYASR_TOKEN` | unset | If set, clients must send `Authorization: Token <value>`. |
@@ -157,7 +158,7 @@ Alternative design, not implemented: the library could finish the sentence at 0.
 | `TINYASR_QUEUE_MS` | `3000` | Audio queue per session. When it overflows, the oldest audio is dropped. |
 | `TINYASR_TRACE` | unset | `1`: one `trace` log line per second per session: `t_s`, `push_n`, `push_ms`, `push_max_ms` (time in the library this second), `proc_s`, `recv_s`, `queue_s`, `dropped_s` (audio processed, received, queued, dropped), `open_words`, `open_s` (the open sentence), `turn_chars`, `msgs`, `msg_bytes` (sent this second), `rss_mb`. |
 
-The log goes to stderr. There is one line per session start (peer, request id, languages, thresholds) and one per session end (reason, duration, audio seconds, dropped seconds, turns). Session transcripts are never logged.
+The log goes to stderr. There is one line per session start (peer, request id, languages, thresholds, keyterm count) and one per session end (reason, duration, audio seconds, dropped seconds, turns). Session transcripts are never logged.
 
 ### Self-test and `/health`
 

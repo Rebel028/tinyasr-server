@@ -264,22 +264,16 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
-source = "git+https://github.com/dkaraush/tinyasr?rev=8ad81cc2a45cc5d768d2e75b0ac126deed6d286d#8ad81cc2a45cc5d768d2e75b0ac126deed6d286d"
+source = "git+https://github.com/dkaraush/tinyasr?rev=27a9038d667b49350b529dfcadb45c210f98be75#27a9038d667b49350b529dfcadb45c210f98be75"
 
 [[package]]
 name = "tinyasr-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tinyasr",
- "tinylid",
  "tungstenite",
 ]
-
-[[package]]
-name = "tinylid"
-version = "0.1.0"
-source = "git+https://github.com/dkaraush/tinylid?rev=dc720ee2289ff0cbf5959a888294be1b928ac072#dc720ee2289ff0cbf5959a888294be1b928ac072"
 
 [[package]]
 name = "tungstenite"

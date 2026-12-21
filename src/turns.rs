@@ -192,6 +192,8 @@ impl Turns {
                 }
             }
             Event::Language(l) => self.lang = l,
+            // only with tinypar loaded (`Models::set_para`), which this server does not do
+            Event::Replace(_) => {}
         }
     }
 

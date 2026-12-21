@@ -26,13 +26,18 @@ const POLL: Duration = Duration::from_millis(10);
 const LID_KEEP: usize = 30 * SR;
 /// The start of a turn given to tinylid: it costs ~30 ms per second of audio (i9-10900KF), so 3 s keep it under 100 ms.
 const LID_MAX: usize = 3 * SR;
+/// `keyterm` caps. The library reads at most 64 phrases (it ignores the rest) and keeps a phrase only when it encodes to
+/// 2 to 12 tokens, so its u16 context graph stays below ~2.3k states. The length cap bounds the per-session encode
+/// cost (bytes x vocabulary) of phrases that it would drop anyway.
+const KEYTERMS: usize = 64;
+const KEYTERM_CHARS: usize = 100;
 /// The start-up self-test clip (5 s of Russian, the integration tests' clip) and its text.
 const CLIP: &[u8] = include_bytes!("../tests/data/ru5.s16");
 const CLIP_TEXT: &str = "сервер базы данных упал после обновления платежей";
 
 struct Cfg {
     models: tinyasr::Models,
-    lid: Option<tinylid::Model>, // TINYASR_LID: the language of each EndOfTurn from its audio
+    lid: Option<tinyasr::lid::Model>, // TINYASR_LID: the language of each EndOfTurn from its audio
     langs: Vec<String>,
     beam: usize,
     token: Option<String>,
@@ -50,7 +55,8 @@ struct Params {
     thr: f32,
     timeout_ms: u32,
     eager: Option<f32>,
-    enc: &'static str, // linear16, mulaw or alaw
+    keyterms: Vec<String>, // context bias phrases for the full-context re-decode
+    enc: &'static str,     // linear16, mulaw or alaw
     rate: usize,
 }
 
@@ -86,7 +92,7 @@ fn main() {
     drop((asr, vad));
     let lid_path = std::env::var("TINYASR_LID").ok().filter(|p| !p.is_empty());
     let lid = lid_path.as_ref().map(|p| {
-        tinylid::Model::from_bytes(&std::fs::read(p).expect("read TINYASR_LID"))
+        tinyasr::lid::Model::from_bytes(&std::fs::read(p).expect("read TINYASR_LID"))
             .expect("load TINYASR_LID")
     });
     let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -225,8 +231,8 @@ fn listen(cfg: Arc<Cfg>, mut s: TcpStream, req: &Req, rest: Vec<u8>) {
 }
 
 fn params(cfg: &Cfg, req: &Req) -> Result<Params, String> {
-    let (mut enc, mut rate, mut langs, mut thr, mut timeout_ms, mut eager) =
-        (None, None, vec![], 0.7f32, 5000u32, None);
+    let (mut enc, mut rate, mut langs, mut thr, mut timeout_ms, mut eager, mut keyterms) =
+        (None, None, vec![], 0.7f32, 5000u32, None, vec![]);
     let mine = cfg.models.langs();
     for (k, v) in &req.query {
         match k.as_str() {
@@ -274,7 +280,18 @@ fn params(cfg: &Cfg, req: &Req) -> Result<Params, String> {
                         .ok_or("eager_eot_threshold must be a number from 0.3 to 0.9.")?,
                 )
             }
-            _ => {} // model, keyterm, numerals and the rest: accepted and ignored
+            "keyterm" => {
+                let t = v.trim();
+                if t.chars().count() > KEYTERM_CHARS {
+                    return Err(format!(
+                        "keyterm must have at most {KEYTERM_CHARS} characters."
+                    ));
+                }
+                if !t.is_empty() {
+                    keyterms.push(t.to_string());
+                }
+            }
+            _ => {} // model, numerals and the rest: accepted and ignored
         }
     }
     let enc = match enc {
@@ -290,6 +307,9 @@ fn params(cfg: &Cfg, req: &Req) -> Result<Params, String> {
         "48000" => 48000,
         _ => return Err("Supported: sample_rate=8000, 16000, 24000 or 48000.".into()),
     };
+    if keyterms.len() > KEYTERMS {
+        return Err(format!("Send at most {KEYTERMS} keyterm values."));
+    }
     if eager.is_some_and(|e| e > thr) {
         return Err("eager_eot_threshold must not be greater than eot_threshold.".into());
     }
@@ -303,6 +323,7 @@ fn params(cfg: &Cfg, req: &Req) -> Result<Params, String> {
         thr,
         timeout_ms,
         eager,
+        keyterms,
         enc,
         rate,
     })
@@ -312,10 +333,11 @@ fn session(cfg: &Arc<Cfg>, s: TcpStream, rest: Vec<u8>, p: Params, rid: &str, pe
     let id = cfg.ids.fetch_add(1, Ordering::Relaxed);
     let t0 = Instant::now();
     eprintln!(
-        "session {id} start peer={peer} request_id={rid} langs={} eot_threshold={} eot_timeout_ms={}",
+        "session {id} start peer={peer} request_id={rid} langs={} eot_threshold={} eot_timeout_ms={} keyterms={}",
         p.langs.join(","),
         p.thr,
-        p.timeout_ms
+        p.timeout_ms,
+        p.keyterms.len()
     );
     let _ = s.set_read_timeout(Some(POLL));
     let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
@@ -488,6 +510,11 @@ fn work(
             ..Default::default()
         },
     );
+    // score 0: the library's default; no keyterms: no bias
+    s.set_context_phrases(
+        &p.keyterms.iter().map(String::as_str).collect::<Vec<_>>(),
+        0.0,
+    );
     let mut t = Turns::new(p.thr, p.timeout_ms, s.lang());
     t.eager = p.eager;
     let (mut lib, mut out) = (0usize, vec![]);
@@ -545,7 +572,10 @@ fn work(
                 let from = ((m.start - os) * SR as f64).max(0.0) as usize;
                 let skip = recent.len().saturating_sub(lib.saturating_sub(from));
                 let x: Vec<f32> = recent.iter().skip(skip).take(LID_MAX).copied().collect();
-                if let Some((code, _)) = lid.top(&lid.predict(&x, tinylid::Mode::Fast), 1).first() {
+                if let Some((code, _)) = lid
+                    .top(&lid.predict(&x, tinyasr::lid::Mode::Fast), 1)
+                    .first()
+                {
                     m.lang = code.to_string();
                 }
             }
@@ -614,6 +644,7 @@ fn self_test(cfg: &Cfg) -> Result<(), String> {
         thr: 0.7,
         timeout_ms: 5000,
         eager: None,
+        keyterms: vec![],
         enc: "linear16",
         rate: SR,
     };
@@ -1037,6 +1068,15 @@ mod tests {
         assert_eq!(r.query[2], ("language_hint".into(), "ru-RU".into()));
         assert_eq!(r.query[3], ("x".into(), "".into()));
         assert_eq!(r.header("authorization"), Some("Token abc"));
+        // keyterm repeats, each value URL-decoded on its own
+        let r = Req::parse("GET /v2/listen?keyterm=Kubernetes&keyterm=%D0%B4%D0%B5%D0%BF%D0%BB%D0%BE%D0%B9+prod&keyterm= HTTP/1.1\r\n").unwrap();
+        let kt: Vec<&str> = r
+            .query
+            .iter()
+            .filter(|(k, _)| k == "keyterm")
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(kt, ["Kubernetes", "деплой prod", ""]);
         assert_eq!(unescape("a+b%2"), "a b%2");
     }
 
