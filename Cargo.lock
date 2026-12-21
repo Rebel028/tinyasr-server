@@ -268,7 +268,7 @@ source = "git+https://github.com/dkaraush/tinyasr?rev=27a9038d667b49350b529dfcad
 
 [[package]]
 name = "tinyasr-server"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde_json",
  "tinyasr",
