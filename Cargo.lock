@@ -264,7 +264,7 @@ dependencies = [
 [[package]]
 name = "tinyasr"
 version = "0.1.0"
-source = "git+https://github.com/dkaraush/tinyasr?rev=27a9038d667b49350b529dfcadb45c210f98be75#27a9038d667b49350b529dfcadb45c210f98be75"
+source = "git+https://github.com/dkaraush/tinyasr?rev=82df8aaa266baacd80f54f80459028dd24e55b31#82df8aaa266baacd80f54f80459028dd24e55b31"
 
 [[package]]
 name = "tinyasr-server"
