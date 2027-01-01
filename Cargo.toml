@@ -7,7 +7,7 @@ license = "GPL-3.0-or-later"
 publish = false # a server shipped as a container image; the tinyasr git dependency cannot go to crates.io
 
 [dependencies]
-tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "27a9038d667b49350b529dfcadb45c210f98be75" }
+tinyasr = { git = "https://github.com/dkaraush/tinyasr", rev = "82df8aaa266baacd80f54f80459028dd24e55b31" }
 tungstenite = "0.30"
 
 [dev-dependencies]
